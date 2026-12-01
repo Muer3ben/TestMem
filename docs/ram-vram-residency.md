@@ -191,10 +191,12 @@ retaining a short reuse window for recently sampled textures. If sampled again
 after reclamation, the staging buffer must be recreated and detiled/uploaded;
 that is the explicit memory-versus-rebuild trade-off.
 
-This is a bounded cache policy, not proof of a specific RAM reduction or FPS
-outcome. No runtime benchmark or build has been run here. Validate visual
-correctness, average and percentile frame times, and RAM under the same
-pipeline-disabled scene before further shortening the timeout.
+A unit test covers the timeout cap while preserving shorter pressure
+timeouts; it is committed but has not been executed here. This is a bounded
+cache policy, not proof of a specific RAM reduction or FPS outcome. No runtime
+benchmark or build has been run here. Validate visual correctness, average and
+percentile frame times, and RAM under the same pipeline-disabled scene before
+further shortening the timeout.
 
 ## Next optimization — identify and bound live RAM consumers
 
