@@ -97,3 +97,9 @@ the lanes take, from structurisation), and accessed with a non-uniform heap
 index in one pass. `victory translate`
 runs every shader it finds (containers, SGD5 files) through these and
 lists what they cannot handle yet.
+
+## Memory residency
+
+The current RAM/VRAM residency design, first-stage L0 fallback guard, and
+synthetic validation status are documented in
+[RAM ↔ VRAM residency work](ram-vram-residency.md).
