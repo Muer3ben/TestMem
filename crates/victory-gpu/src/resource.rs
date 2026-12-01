@@ -1284,6 +1284,8 @@ pub(crate) struct HostTexture {
     /// The texture's flags (asked once: the runtime takes 100 ns to say, and
     /// every texture of every draw is asked about).
     flags: u32,
+    /// Backed by the PC's shared system memory (L0), not local VRAM.
+    pc: bool,
 }
 
 /// What a host copy was filled with last: the first level of it and the
@@ -1797,7 +1799,8 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             Some(texture) => Some(texture),
             None => host_texture(&r.desc.level_from(base), r.host.state, clear),
         };
-        if MADE_IN_PC.replace(false) {
+        let in_pc = MADE_IN_PC.replace(false);
+        if in_pc {
             IN_PC_LIST.lock().unwrap_or_else(|e| e.into_inner()).push(this as usize);
         }
         let Some(texture) = texture else {
@@ -1817,9 +1820,10 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             );
         }
         let state = crate::host::legal_state(&texture, crate::host::texture_state(r.host.state));
-        let mut host = match tiled {
-            Some(tiled) => HostTexture::new_tiled(texture, state, tiled),
-            None => HostTexture::new(texture, state),
+        let mut host = match (tiled, in_pc) {
+            (Some(tiled), _) => HostTexture::new_tiled(texture, state, tiled),
+            (None, true) => HostTexture::new_pc(texture, state),
+            (None, false) => HostTexture::new(texture, state),
         };
         host.base = base;
         host.grown.store(r.host.grown.swap(false, Relaxed), Relaxed);
@@ -2777,7 +2781,18 @@ impl HostTexture {
             holds: Default::default(),
             ahead: crate::texture::ahead::fresh(),
             flags,
+            pc: false,
         }
+    }
+
+    /// A texture backed by the PC's shared system memory (L0).
+    fn new_pc(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource, state: u32) -> HostTexture {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut host = Self::new(texture, state);
+        host.pc = true;
+        IN_PC_LIVE[0].fetch_add(1, Relaxed);
+        IN_PC_LIVE[1].fetch_add(host.bytes, Relaxed);
+        host
     }
 
     /// A texture made without memory of its own (`crate::tiles`): counted
@@ -2802,6 +2817,7 @@ impl HostTexture {
             holds: Default::default(),
             ahead: crate::texture::ahead::fresh(),
             flags,
+            pc: false,
         }
     }
 }
@@ -2815,6 +2831,10 @@ impl Drop for HostTexture {
         if self.filled {
             KINDS[0].fetch_sub(1, Relaxed);
             KINDS[1].fetch_sub(self.bytes, Relaxed);
+        }
+        if self.pc {
+            IN_PC_LIVE[0].fetch_sub(1, Relaxed);
+            IN_PC_LIVE[1].fetch_sub(self.bytes, Relaxed);
         }
     }
 }
@@ -2900,8 +2920,28 @@ pub(crate) fn textures_in_pc() -> bool {
 /// Whether a texture may be made in the PC's memory now ([`textures_in_pc`]):
 /// `memory` as [`crate::host::Host::video_memory`] gives it.
 #[cfg(windows)]
-pub(crate) fn pc_room(memory: Option<[u64; 4]>) -> bool {
-    textures_in_pc() && memory.is_some_and(|[_, _, budget, used]| budget > 0 && used < budget / 4 * 3)
+pub(crate) fn pc_fallback_room(memory: Option<[u64; 4]>) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !textures_in_pc() || crate::residency::pressured() || crate::residency::critical_commit() {
+        return false;
+    }
+    let Some([local_budget, _, shared_budget, shared_used]) = memory else {
+        return false;
+    };
+    let limit = pc_texture_budget(local_budget, shared_budget);
+    limit > IN_PC_LIVE[1].load(Relaxed)
+        && shared_budget > 0
+        && shared_used < shared_budget / 4 * 3
+}
+
+/// A bounded L0 texture cache: at most one eighth of the local-memory
+/// budget, one quarter of the shared-memory budget, and never more than 1 GiB.
+/// L0 textures are a correctness fallback, not a substitute for local VRAM:
+/// sampling them over PCIe can dominate frame time.
+#[cfg(any(windows, test))]
+fn pc_texture_budget(local_budget: u64, shared_budget: u64) -> u64 {
+    const MAX: u64 = 1 << 30;
+    (local_budget / 8).min(shared_budget / 4).min(MAX)
 }
 
 #[cfg(windows)]
@@ -2938,6 +2978,10 @@ fn in_pc_heap(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource) ->
 /// Textures made in the PC's memory ([`in_pc`]) since the start: count, bytes.
 #[cfg(windows)]
 pub(crate) static IN_PC_MADE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// PC-memory textures currently alive: count and bytes.
+#[cfg(windows)]
+static IN_PC_LIVE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// While it lives, the host textures this thread makes for textures the title
 /// fills go into the PC's memory ([`textures_in_pc`]).
@@ -3155,6 +3199,7 @@ fn note_in_pc(
         tracing::info!(
             so_far = n,
             mb = IN_PC_MADE[1].load(Relaxed) >> 20,
+            live_mb = IN_PC_LIVE[1].load(Relaxed) >> 20,
             "textures made in the PC's memory, the card having no room (VICTORY_TEXTURES_IN_PC=0: they wait)"
         );
     }
@@ -3945,6 +3990,16 @@ pub(crate) fn test_buffer(width: u64) -> This {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pc_texture_budget_is_bounded_by_both_memory_groups() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(pc_texture_budget(8 * GIB, 16 * GIB), GIB);
+        assert_eq!(pc_texture_budget(4 * GIB, 16 * GIB), GIB / 2);
+        assert_eq!(pc_texture_budget(16 * GIB, 2 * GIB), GIB / 2);
+        assert_eq!(pc_texture_budget(0, 16 * GIB), 0);
+        assert_eq!(pc_texture_budget(64 * GIB, 64 * GIB), GIB);
+    }
 
     /// A mipped BC texture in the PC's memory that the card reads
     /// ([`textures_in_pc`]): the runtime takes the heap (custom, no CPU
