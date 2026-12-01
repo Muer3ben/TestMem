@@ -1682,64 +1682,26 @@ fn snapshots_kept() -> usize {
     *MOST.get_or_init(|| std::env::var("VICTORY_SNAPSHOT_POOL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1024))
 }
 
-/// A strict, adaptive ceiling for reusable shader-write snapshots. These
-/// buffers duplicate ranges of title memory in system RAM; unlike live
-/// shadows, they are disposable once a submission has finished.
-fn snapshot_pool_limit_for(headroom: Option<u64>, pressure: bool) -> usize {
-    const GIB: u64 = 1 << 30;
-    if pressure {
-        0
-    } else {
-        match headroom {
-            Some(bytes) if bytes < 4 * GIB => 0,
-            Some(bytes) if bytes < 8 * GIB => 64 << 20,
-            Some(bytes) if bytes < 16 * GIB => 256 << 20,
-            Some(_) | None => 512 << 20,
-        }
-    }
-}
-
-fn snapshot_pool_limit() -> usize {
-    let headroom = crate::residency::headroom()
-        .or_else(crate::host::available_physical_ram);
-    snapshot_pool_limit_for(headroom, crate::residency::pressured())
-}
-
-/// Shrinks the reusable snapshot pool to the current host-RAM budget.
-/// Dropped buffers are released outside the mutex.
-fn trim_snapshot_pool(limit: usize) {
-    let gone = {
-        let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-        pool.sort_by_key(|v| std::cmp::Reverse(v.capacity()));
-        let (mut kept, mut total) = (0, 0usize);
-        for v in pool.iter().take(snapshots_kept()) {
-            let next = total.saturating_add(v.capacity());
-            if next > limit {
-                break;
-            }
-            total = next;
-            kept += 1;
-        }
-        pool.split_off(kept)
-    };
-    let bytes: usize = gone.iter().map(Vec::capacity).sum();
-    let count = gone.len();
-    drop(gone);
-    if count > 0 {
-        tracing::info!(count, bytes_mib = bytes >> 20, limit_mib = limit >> 20, "trimmed reusable shader-write snapshots");
-    }
-}
-
-/// Returns a snapshot buffer to the pool only when the adaptive RAM budget
-/// has room. A single oversized snapshot no longer bypasses the aggregate cap.
+/// Returns a snapshot buffer to the pool: at most [`snapshots_kept`] kept,
+/// the largest, and of those the largest one and the next ones up to `KEPT`
+/// bytes in all.
 fn give_back(v: Vec<u8>) {
-    let limit = snapshot_pool_limit();
-    if limit == 0 || v.capacity() > limit {
-        drop(v);
-        return;
+    const KEPT: usize = 512 << 20;
+    let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    pool.push(v);
+    pool.sort_by_key(|v| std::cmp::Reverse(v.capacity()));
+    let (mut kept, mut total) = (0, 0usize);
+    for v in pool.iter().take(snapshots_kept()) {
+        total = total.saturating_add(v.capacity());
+        if kept > 0 && total > KEPT {
+            break;
+        }
+        kept += 1;
     }
-    POOL.lock().unwrap_or_else(|e| e.into_inner()).push(v);
-    trim_snapshot_pool(limit);
+    // (Given back to the kernel without the lock: milliseconds.)
+    let gone = pool.split_off(kept);
+    drop(pool);
+    drop(gone);
 }
 
 const NOT_WATCHED: u8 = 2;
@@ -3656,7 +3618,6 @@ pub(crate) fn window_use() -> [u64; 8] {
 pub(crate) fn let_go_idle() {
     const IDLE_FRAMES: u64 = 4;
     trim_exact_pool(crate::residency::pressured());
-    trim_snapshot_pool(snapshot_pool_limit());
     let gone: Vec<Arc<Shadow>> = {
         // Held from the look to the removal: `loose` hands a copy out
         // under the same lock, so none is handed out in between.
@@ -7357,19 +7318,3 @@ pub(crate) fn near(va: u64) -> String {
     text
 }
 
-
-#[cfg(test)]
-mod snapshot_pool_budget_tests {
-    use super::snapshot_pool_limit_for;
-
-    #[test]
-    fn snapshot_pool_scales_with_available_host_memory() {
-        const GIB: u64 = 1 << 30;
-        assert_eq!(snapshot_pool_limit_for(Some(2 * GIB), false), 0);
-        assert_eq!(snapshot_pool_limit_for(Some(6 * GIB), false), 64 << 20);
-        assert_eq!(snapshot_pool_limit_for(Some(12 * GIB), false), 256 << 20);
-        assert_eq!(snapshot_pool_limit_for(Some(20 * GIB), false), 512 << 20);
-        assert_eq!(snapshot_pool_limit_for(None, false), 512 << 20);
-        assert_eq!(snapshot_pool_limit_for(Some(20 * GIB), true), 0);
-    }
-}
