@@ -172,51 +172,28 @@ available for isolated validation; it is not the default until the crash is
 explained and the target confirms stability. The one-time claim unit test
 remains source-only and has not been executed here.
 
-## RAM optimization — bounded idle texture staging retention
+## Rollback after startup failures
 
-Commit `0e923566` also caps the idle-retention timeout for texture staging
-buffers at **30 seconds**. The existing global RAM policy remains authoritative
-when more aggressive reclamation is needed: its 2/5/10-second pressure bands
-are preserved. The staging sweep still requires the texture to have been idle
-for at least four frames and checks `Arc::strong_count` before removing it
-from the staging map. A recorded list or in-flight owner therefore continues
-to hold the staging object and its pool piece; this change does not manually
-free GPU resources or recycle memory still referenced by a list.
+The user reports that the two latest implementation attempts did not allow the game
+to start. The available Breakpad excerpt is not a fault stack, so it does not prove
+whether the failure is a compile/link error, initialization failure, or runtime
+crash. Do not attribute it to a specific GPU or memory subsystem without the
+actual failure evidence.
 
-Rationale: staging is a full CPU-side copy of texture contents, not merely
-small metadata. Source comments document 2,246 idle staging buffers totaling
-about 2.1 GB in a prior run. Capping the healthy-state five-minute retention
-to 30 seconds allows long-idle textures to release that backing sooner while
-retaining a short reuse window for recently sampled textures. If sampled again
-after reclamation, the staging buffer must be recreated and detiled/uploaded;
-that is the explicit memory-versus-rebuild trade-off.
+Commit `f7c383c1` restores the established staging-retention policy by removing
+the additional 30-second cap. It also removes a duplicate `prelude_upload_tests`
+module declaration that had been appended to `texture.rs`; two modules with the
+same name in one Rust module cause a compile-time namespace error. The original
+claim-state test remains.
 
-A unit test covers the timeout cap while preserving shorter pressure
-timeouts; it is committed but has not been executed here. This is a bounded
-cache policy, not proof of a specific RAM reduction or FPS outcome. No runtime
-benchmark or build has been run here. Validate visual correctness, average and
-percentile frame times, and RAM under the same pipeline-disabled scene before
-further shortening the timeout.
+The submission-prelude upload feature remains disabled by default
+(`VICTORY_PRELUDE_UPLOADS` must remain unset). Do not enable it. The staging
+sweep retains the original four-frame and `Arc` ownership protections and uses
+the host's existing RAM-pressure timeout without an additional staging-specific
+cap.
 
-## Next optimization — identify and bound live RAM consumers
-
-The next step is to use the pressure-transition telemetry and targeted counters
-to distinguish live title memory from staging, shadow/mirror storage, scratch,
-pooled slack, and driver-managed shared memory. Only after that breakdown
-should a hard cap or eviction policy be added; reclaiming live resources
-without proving their command-list lifetime would risk corruption or device
-loss.
-
-Preserve the following invariants:
-- never release resources still referenced by a recorded or in-flight command
-  list;
-- never evict live title resources just to improve a memory counter;
-- keep required uploads and one-shot bakes correct; throttle speculative
-  prefetch first;
-- do not mistake shared GPU memory for dedicated VRAM;
-- avoid rapid evict/recreate loops that trade RAM usage for frame-time spikes.
-
-The next validation should record physical free RAM, available commit,
-staging bytes, scratch bytes, shadow/mirror bytes, L0 live bytes, and the
-pressure transitions. Keep pipeline-disabled results separate from any later
-pipeline-enabled run.
+No build, unit test, launch, FPS measurement, or RAM benchmark has been run here.
+The next validation is a clean build of current `main`, followed by one launch
+attempt with `VICTORY_PRELUDE_UPLOADS` unset. If startup still fails, capture
+the actual compiler/linker error or crash exception/stack before changing more
+GPU memory behavior.
