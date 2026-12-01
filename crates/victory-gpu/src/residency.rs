@@ -110,21 +110,36 @@ pub(crate) fn limited_host_ram() -> bool {
     })
 }
 
-fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
+/// Enter pressure with less than 15% of installed RAM/commit headroom,
+/// with absolute floors for small-memory systems. Recover at 20%, avoiding
+/// repeated cache trim/rebuild cycles around one threshold.
+fn pressure_limits(total: u64) -> (u64, u64, u64, u64) {
+    let enter = total / 100 * 15;
+    let leave = total / 5;
+    (
+        enter.max(3 * GIB),
+        leave.max(5 * GIB),
+        enter.max(4 * GIB),
+        leave.max(6 * GIB),
+    )
+}
+
+fn next_pressure(was: bool, physical: u64, commit: u64, total: u64) -> bool {
+    let (enter_physical, leave_physical, enter_commit, leave_commit) = pressure_limits(total);
     if was {
-        physical < 5 * GIB || commit < 6 * GIB
+        physical < leave_physical || commit < leave_commit
     } else {
-        physical <= 3 * GIB || commit <= 4 * GIB
+        physical <= enter_physical || commit <= enter_commit
     }
 }
 
 /// Called by the once-per-second submission sweep. A failed sample keeps the last good state.
 pub(crate) fn refresh() {
     let Some(status) = memory_status() else { return };
-    let (physical, commit) = (status.ullAvailPhys, status.ullAvailPageFile);
+    let (physical, commit, total) = (status.ullAvailPhys, status.ullAvailPageFile, status.ullTotalPhys);
     HEADROOM.store(physical.min(commit), Ordering::Relaxed);
     let was = pressured();
-    let pressure = next_pressure(was, physical, commit);
+    let pressure = next_pressure(was, physical, commit, total);
     if pressure != was {
         PRESSURED.store(pressure, Ordering::Relaxed);
         if pressure {
@@ -193,13 +208,20 @@ mod tests {
     }
 
     #[test]
-    fn either_constraint_enters_pressure_and_both_must_recover() {
-        assert!(next_pressure(false, 12 * GIB, 4 * GIB));
-        assert!(next_pressure(false, 3 * GIB, 16 * GIB));
-        assert!(next_pressure(true, 4 * GIB, 7 * GIB));
-        assert!(next_pressure(true, 6 * GIB, 5 * GIB));
-        assert!(!next_pressure(true, 5 * GIB, 6 * GIB));
-        assert!(!next_pressure(false, 4 * GIB, 5 * GIB));
+    fn pressure_thresholds_scale_with_installed_ram_and_keep_hysteresis() {
+        let gib = GIB;
+        assert_eq!(
+            pressure_limits(32 * gib),
+            (4 * gib + 3 * gib / 4, 6 * gib + 2 * gib / 5, 4 * gib + 3 * gib / 4, 6 * gib + 2 * gib / 5)
+        );
+        assert_eq!(pressure_limits(16 * gib), (3 * gib, 5 * gib, 4 * gib, 6 * gib));
+        assert_eq!(pressure_limits(64 * gib), (9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5, 9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5));
+        assert!(next_pressure(false, 4 * gib, 16 * gib, 32 * gib));
+        assert!(next_pressure(false, 16 * gib, 4 * gib, 32 * gib));
+        assert!(next_pressure(true, 6 * gib, 7 * gib, 32 * gib));
+        assert!(next_pressure(true, 7 * gib, 6 * gib, 32 * gib));
+        assert!(!next_pressure(true, 7 * gib, 7 * gib, 32 * gib));
+        assert!(!next_pressure(false, 5 * gib, 5 * gib, 32 * gib));
     }
 
     #[test]
