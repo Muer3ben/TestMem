@@ -983,10 +983,10 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
 
 /// Whether title textures that lists sample are uploaded on each list's
 /// prelude at submission, when the check that refreshes the staging buffer
-/// has run, if it changed or was never uploaded (`VICTORY_PRELUDE_UPLOADS=1`;
-/// off: the list records the upload when it samples the texture, if the
-/// staging buffer was changed then, as before; bakes and movie planes keep
-/// that either way).
+/// has run, if it changed or was never uploaded (`VICTORY_PRELUDE_UPLOADS=0`
+/// disables it; enabled by default). The prelude puts the upload immediately
+/// before the list that samples the texture, avoiding a frame of stale content
+/// when the staging refresh discovers a change after the list was recorded.
 ///
 /// Ported from Belobug/VIctory-Belobug-AMD 5d6bd84 ("Upload title textures
 /// in submission prelude to fix frame-order & flickering"), where it is the
@@ -1001,7 +1001,7 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
 /// flicker at scene loads (analysis 6.12).
 pub(crate) fn prelude_uploads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_UPLOADS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_UPLOADS").is_none_or(|v| v != "0"))
 }
 
 /// Whether the prelude of the list being submitted records the upload into
@@ -2799,5 +2799,25 @@ mod allocation_costs {
             timed("texture placed in 64 MB heaps", N, 1, &place);
             timed("texture placed in 64 MB heaps", N, 8, &place);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod prelude_upload_tests {
+    use super::claim_upload;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    #[test]
+    fn a_prelude_upload_is_claimed_once_until_the_texture_changes() {
+        let uploaded = AtomicBool::new(false);
+        let dirty = AtomicBool::new(true);
+
+        assert_eq!(claim_upload(&uploaded, &dirty), Some(true));
+        assert_eq!(claim_upload(&uploaded, &dirty), None);
+
+        dirty.store(true, Relaxed);
+        assert_eq!(claim_upload(&uploaded, &dirty), Some(false));
+        assert_eq!(claim_upload(&uploaded, &dirty), None);
     }
 }
