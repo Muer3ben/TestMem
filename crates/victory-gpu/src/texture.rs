@@ -556,6 +556,12 @@ pub(crate) fn let_go() -> [u64; 2] {
     [LET_GO[0].load(Relaxed), LET_GO[1].load(Relaxed)]
 }
 
+/// Bounds healthy-state retention of idle staging without overriding the
+/// more aggressive RAM-pressure timeout selected by the host policy.
+fn staging_idle_timeout(global_idle_ms: u64) -> u64 {
+    global_idle_ms.min(30_000)
+}
+
 /// Lets go of the staging buffers no list recorded a use of for `IDLE_MS`
 /// and `IDLE_FRAMES` frames and no list holds: a staging buffer is system memory the size of its
 /// texture, kept so that an unchanged texture is not uploaded again, and
@@ -579,7 +585,7 @@ pub(crate) fn let_go_idle() {
     // texture's full CPU-side copy for the five-minute general cache window.
     // Under RAM pressure ram_idle_ms remains more aggressive (2/5/10 s).
     // The Arc count below still protects every recorded or in-flight list.
-    let idle_ms = crate::host::ram_idle_ms(crate::residency::headroom()).min(30_000);
+    let idle_ms = staging_idle_timeout(crate::host::ram_idle_ms(crate::residency::headroom()));
     // A list that recorded an upload or a check holds the staging until it
     // is reset: one only the table holds is named by no list, recorded or
     // running.
@@ -2826,5 +2832,19 @@ mod prelude_upload_tests {
         dirty.store(true, Relaxed);
         assert_eq!(claim_upload(&uploaded, &dirty), Some(false));
         assert_eq!(claim_upload(&uploaded, &dirty), None);
+    }
+}
+
+
+#[cfg(test)]
+mod staging_retention_tests {
+    use super::staging_idle_timeout;
+
+    #[test]
+    fn caps_only_the_healthy_state_timeout() {
+        assert_eq!(staging_idle_timeout(300_000), 30_000);
+        assert_eq!(staging_idle_timeout(10_000), 10_000);
+        assert_eq!(staging_idle_timeout(5_000), 5_000);
+        assert_eq!(staging_idle_timeout(2_000), 2_000);
     }
 }
