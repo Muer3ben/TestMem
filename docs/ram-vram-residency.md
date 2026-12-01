@@ -99,9 +99,10 @@ page-file configuration.
 While pressure is active, the existing once-per-second sweep now treats idle
 host caches as reclaimable after two seconds, even when free RAM remains above
 the previous fixed 4 GiB band. Existing pool trimming and speculative upload
-throttling continue to apply. The pressure-transition log also reports live
-L0 texture bytes alongside staging, shadow/mirror, scratch, and title-filled
-GPU texture counters.
+throttling continue to apply. The pressure-transition log also reports the
+process working set and private committed bytes, plus live L0 texture bytes
+alongside staging, shadow/mirror, scratch, and title-filled GPU texture
+counters. This separates total-system pressure from the process's own footprint.
 
 Unit tests were added for 16, 32, and 64 GiB physical/commit configurations,
 independent physical-versus-commit pressure, hysteresis, and cache retention.
