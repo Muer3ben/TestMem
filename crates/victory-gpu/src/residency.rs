@@ -126,7 +126,13 @@ fn pressure_limits(total_physical: u64, total_commit: u64) -> (u64, u64, u64, u6
     )
 }
 
-fn next_pressure(was: bool, physical: u64, commit: u64, total_physical: u64, total_commit: u64) -> bool {
+fn next_pressure(
+    was: bool,
+    physical: u64,
+    commit: u64,
+    total_physical: u64,
+    total_commit: u64,
+) -> bool {
     let (enter_physical, leave_physical, enter_commit, leave_commit) =
         pressure_limits(total_physical, total_commit);
     if was {
@@ -222,8 +228,19 @@ mod tests {
                 9 * gib + 3 * gib / 5,
             )
         );
-        assert_eq!(pressure_limits(16 * gib, 16 * gib), (3 * gib, 5 * gib, 4 * gib, 6 * gib));
-        assert_eq!(pressure_limits(64 * gib, 64 * gib), (9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5, 9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5));
+        assert_eq!(
+            pressure_limits(16 * gib, 16 * gib),
+            (3 * gib, 5 * gib, 4 * gib, 6 * gib)
+        );
+        assert_eq!(
+            pressure_limits(64 * gib, 64 * gib),
+            (
+                9 * gib + 3 * gib / 5,
+                12 * gib + 4 * gib / 5,
+                9 * gib + 3 * gib / 5,
+                12 * gib + 4 * gib / 5,
+            )
+        );
         assert!(next_pressure(false, 4 * gib, 20 * gib, 32 * gib, 48 * gib));
         assert!(next_pressure(false, 20 * gib, 7 * gib, 32 * gib, 48 * gib));
         assert!(next_pressure(true, 6 * gib, 10 * gib, 32 * gib, 48 * gib));
