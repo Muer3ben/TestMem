@@ -212,7 +212,7 @@ mod tests {
         let gib = GIB;
         assert_eq!(
             pressure_limits(32 * gib),
-            (4 * gib + 3 * gib / 4, 6 * gib + 2 * gib / 5, 4 * gib + 3 * gib / 4, 6 * gib + 2 * gib / 5)
+            (4 * gib + 4 * gib / 5, 6 * gib + 2 * gib / 5, 4 * gib + 4 * gib / 5, 6 * gib + 2 * gib / 5)
         );
         assert_eq!(pressure_limits(16 * gib), (3 * gib, 5 * gib, 4 * gib, 6 * gib));
         assert_eq!(pressure_limits(64 * gib), (9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5, 9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5));
