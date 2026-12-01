@@ -3001,7 +3001,7 @@ pub(crate) static IN_PC_MADE: [std::sync::atomic::AtomicU64; 2] = [const { std::
 
 /// PC-memory textures currently alive: count and bytes.
 #[cfg(windows)]
-static IN_PC_LIVE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+pub(crate) static IN_PC_LIVE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// While it lives, the host textures this thread makes for textures the title
 /// fills go into the PC's memory ([`textures_in_pc`]).
