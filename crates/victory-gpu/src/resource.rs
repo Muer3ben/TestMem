@@ -2786,7 +2786,10 @@ impl HostTexture {
     }
 
     /// A texture backed by the PC's shared system memory (L0).
-    fn new_pc(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource, state: u32) -> HostTexture {
+    fn new_pc(
+        texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+        state: u32,
+    ) -> HostTexture {
         use std::sync::atomic::Ordering::Relaxed;
         let mut host = Self::new(texture, state);
         host.pc = true;
@@ -2949,8 +2952,9 @@ fn pc_fallback_admitted(
     limit > live_bytes && shared_budget > 0 && shared_used < shared_budget / 4 * 3
 }
 
-/// A bounded L0 texture cache: at most one eighth of the local-memory
+/// A soft ceiling for live L0 texture bytes: one eighth of the local-memory
 /// budget, one quarter of the shared-memory budget, and never more than 1 GiB.
+/// The next individual texture may cross it; later L0 allocations are refused.
 /// L0 textures are a correctness fallback, not a substitute for local VRAM:
 /// sampling them over PCIe can dominate frame time.
 #[cfg(any(windows, test))]
@@ -4026,7 +4030,13 @@ mod tests {
         assert!(!pc_fallback_admitted(false, false, false, memory, 0));
         assert!(!pc_fallback_admitted(true, false, false, None, 0));
         assert!(!pc_fallback_admitted(true, false, false, memory, limit));
-        assert!(!pc_fallback_admitted(true, false, false, Some([8 << 30, 0, 16 << 30, 12 << 30]), 0));
+        assert!(!pc_fallback_admitted(
+            true,
+            false,
+            false,
+            Some([8 << 30, 0, 16 << 30, 12 << 30]),
+            0
+        ));
     }
 
     /// A mipped BC texture in the PC's memory that the card reads
