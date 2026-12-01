@@ -3221,7 +3221,7 @@ impl State {
         let mut room = crate::resource::room(memory);
         // Without room on the card: made in the PC's memory while it has room
         // (`resource::textures_in_pc`).
-        let mut pc_room = !room && crate::resource::pc_room(memory);
+        let mut pc_room = !room && crate::resource::pc_fallback_room(memory);
         // Bytes uploaded by this pass since the card was last asked
         // whether it has room: asked again every 32 MiB (a pass may upload
         // 192 MB and more, and one asking a pass let the queue run some
@@ -3524,7 +3524,7 @@ impl State {
             if !room {
                 let has_its_texture = reupload_when_full()
                     && rest(1, || heap.handle(index).is_some_and(|handle| host.texture_slot_made_from(index, handle)));
-                in_pc = !has_its_texture && pc_room;
+                in_pc = !has_its_texture && pc_room && crate::resource::pc_fallback_room(memory);
                 if !has_its_texture && !in_pc {
                     refused += 1;
                     outcome(slot_outcome::HELD);
@@ -3796,7 +3796,7 @@ impl State {
                 since_asked = 0;
                 let memory = crate::host::host().and_then(|h| h.video_memory());
                 room = rest(6, || crate::resource::room(memory));
-                pc_room = !room && crate::resource::pc_room(memory);
+                pc_room = !room && crate::resource::pc_fallback_room(memory);
             }
             HEAP_TEXTURE_BYTES.fetch_add(bytes, Ordering::Relaxed);
             HEAP_TEXTURES.fetch_add(1, Ordering::Relaxed);
