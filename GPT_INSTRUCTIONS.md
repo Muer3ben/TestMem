@@ -76,6 +76,8 @@ The following commits are in the current `main` history, newest first:
 
 | Commit | Status | What it does |
 |---|---|---|
+| [`07907ed`](https://github.com/Muer3ben/TestMem/commit/07907ed4853791501c3ac3628be88f5b16125290) | Active | Documents the staging-retention timeout test and validation caveats. |
+| [`686ead7`](https://github.com/Muer3ben/TestMem/commit/686ead718229b15d5d9af8e1f56d8e42d30b1713) | Active | Adds a unit test proving the 30 s cap preserves shorter 2/5/10 s pressure timeouts. |
 | [`2d1efe3`](https://github.com/Muer3ben/TestMem/commit/2d1efe35fb394c848188b39cb25fe54a7f1feb07) | Active | Records the user-reported crash excerpt and bounded staging-retention policy. |
 | [`0e92356`](https://github.com/Muer3ben/TestMem/commit/0e92356643cf11c5e31044b67c691045d0184a6e) | Active | Restores prelude uploads to opt-in and caps idle texture-staging retention at 30 s while preserving more aggressive pressure bands. |
 | [`5dcc048`](https://github.com/Muer3ben/TestMem/commit/5dcc04831f432c72d3ab0a1d22e5b2bcb03fea2f) | Superseded default | Introduced prelude uploads and the claim-state test; its default-on behavior was rolled back after the user reported a crash. The feature remains opt-in. |
@@ -280,6 +282,8 @@ Latest implementation:
   healthy conditions. Existing RAM-pressure timeouts remain more aggressive
   (2/5/10 seconds). The existing four-frame idle test and `Arc` ownership
   check still protect recorded/in-flight list references.
+- 🟢 `686ead7` adds a unit test for the 30 s cap and preservation of shorter
+  pressure timeouts. The test has not been executed.
 - 🟢 `2d1efe3` documents the crash evidence and memory trade-off.
 - 🟠 No build, automated test, runtime visual validation, FPS comparison, or
   RAM measurement has been performed after these commits.
