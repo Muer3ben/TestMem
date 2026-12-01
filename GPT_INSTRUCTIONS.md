@@ -20,11 +20,12 @@ visual correctness, or stability**.
 
 The current priority order is:
 
-1. Recover and preserve the known performance baseline.
-2. Identify which subsystem owns the memory before changing its policy.
-3. Reduce genuinely unnecessary retention and duplicate storage.
-4. Reuse allocations safely where lifetimes permit.
-5. Consider more advanced residency/placement only after access patterns and
+1. Establish correct execution and visual correctness; texture flicker is a blocker.
+2. Recover and preserve performance while correctness is maintained.
+3. Identify which subsystem owns the memory before changing its policy.
+4. Reduce genuinely unnecessary retention and duplicate storage.
+5. Reuse allocations safely where lifetimes permit.
+6. Consider more advanced residency/placement only after access patterns and
    synchronization are proven.
 
 A reduction in RAM is not a success if it causes repeated allocation, detiling,
@@ -43,9 +44,12 @@ Do not reintroduce old test configurations or hardware from historical repositor
 notes. If a historical document mentions another rig, label it historical and
 irrelevant to current validation.
 
-The current user-reported synthetic validation was performed **without pipelines**.
+The latest user-reported synthetic validation was performed **without pipelines**:
+approximately 15–18 FPS with stable execution, but texture flicker remains.
 Keep pipeline-disabled tests, pipeline compilation/warmup, and pipeline-enabled
-runtime tests as separate test classes. Never merge their results.
+runtime tests as separate test classes. Never merge their results. Visual
+correctness is now the immediate blocker; do not cut texture memory further
+until the flicker is resolved.
 
 ### Work style
 
@@ -72,6 +76,8 @@ The following commits are in the current `main` history, newest first:
 
 | Commit | Status | What it does |
 |---|---|---|
+| [`eabf97e`](https://github.com/Muer3ben/TestMem/commit/eabf97ed1c0c16e8b58ca54636b9a01a601608fa) | Active | Records the texture-flicker report and correctness-first submission-prelude upload change. |
+| [`5dcc048`](https://github.com/Muer3ben/TestMem/commit/5dcc04831f432c72d3ab0a1d22e5b2bcb03fea2f) | Active | Enables submission-prelude texture uploads by default to avoid a documented one-frame stale-texture path; adds a claim-state unit test. |
 | [`b2eb0b8`](https://github.com/Muer3ben/TestMem/commit/b2eb0b87086ef8b13b4cfcb76b0c6e9af957f53c) | Active | Documents the pressure-triggered cache-churn audit and mitigation in `docs/ram-vram-residency.md`. |
 | [`1c2f098`](https://github.com/Muer3ben/TestMem/commit/1c2f0980f84863d99cf882b1c6596bab20b5061f) | Active | Changes pressure-based idle-cache retention from a universal 2 s to severity-aware 2/5/10 s. |
 | [`74cc7b8`](https://github.com/Muer3ben/TestMem/commit/74cc7b8e60488b154d137dd582c79ea4e6ff0431) | Active revert | Restores the previous shader-write snapshot reuse behavior after the adaptive snapshot-pool change. |
@@ -253,21 +259,29 @@ exists, say that explicitly.
 
 ## 6. Current validation status and next action
 
-As of this document update:
+Latest user-reported synthetic test (before the prelude-upload change):
+- 🟢 Stable execution, approximately 15–18 FPS.
+- 🔴 Texture flicker remains; visual correctness is not established.
+- 🟡 Test was performed without pipelines.
+- 🟠 Exact RAM/VRAM/commit and frame-time percentile measurements were not supplied.
 
-- 🟢 Source-level changes are committed to `main`.
-- 🟢 The snapshot-pool behavior has been restored by revert commit `74cc7b8`.
-- 🟢 Pressure-triggered idle-cache retention has been narrowed by `1c2f098`.
-- 🟢 The focused RAM/VRAM document records the rationale and caveats.
-- 🟠 Unit tests for the changed retention policy are committed but have not been
-  executed in the user's environment.
-- 🔴 No build, runtime FPS recovery, RAM comparison, visual validation, or
-  pipeline-enabled validation has been confirmed after these latest commits.
+Committed since that report:
+- 🟢 `5dcc048` enables the existing submission-prelude texture upload path by
+  default. It refreshes staging at submission and records the copy immediately
+  before the sampling list, addressing the documented one-frame stale-content
+  path. `VICTORY_PRELUDE_UPLOADS=0` opts out.
+- 🟢 A unit test covers one-time upload claiming and re-claiming after a texture
+  becomes dirty.
+- 🟢 `docs/ram-vram-residency.md` records the report and change.
+- 🟠 The new unit test has not been executed.
+- 🔴 No build, runtime visual validation, FPS comparison, or RAM measurement
+  has been confirmed after `5dcc048`.
 
-**Next action:** user rebuilds current `main` and repeats the exact same
-pipeline-disabled test used for the 17 FPS baseline. Report the resulting FPS
-and RAM. Do not make another speculative optimization before that result unless
-the source audit uncovers a correctness-critical defect.
+**Next action:** rebuild current `main` and repeat the same pipeline-disabled
+synthetic test. Check that textures no longer flicker first; then report FPS
+and RAM. Do not introduce more aggressive texture eviction or staging-admission
+cuts until visual correctness is established. Pipeline-enabled testing remains
+a separate later phase.
 
 ## 7. Documentation hierarchy
 
