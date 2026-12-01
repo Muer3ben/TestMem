@@ -76,8 +76,9 @@ The following commits are in the current `main` history, newest first:
 
 | Commit | Status | What it does |
 |---|---|---|
-| [`eabf97e`](https://github.com/Muer3ben/TestMem/commit/eabf97ed1c0c16e8b58ca54636b9a01a601608fa) | Active | Records the texture-flicker report and correctness-first submission-prelude upload change. |
-| [`5dcc048`](https://github.com/Muer3ben/TestMem/commit/5dcc04831f432c72d3ab0a1d22e5b2bcb03fea2f) | Active | Enables submission-prelude texture uploads by default to avoid a documented one-frame stale-texture path; adds a claim-state unit test. |
+| [`2d1efe3`](https://github.com/Muer3ben/TestMem/commit/2d1efe35fb394c848188b39cb25fe54a7f1feb07) | Active | Records the user-reported crash excerpt and bounded staging-retention policy. |
+| [`0e92356`](https://github.com/Muer3ben/TestMem/commit/0e92356643cf11c5e31044b67c691045d0184a6e) | Active | Restores prelude uploads to opt-in and caps idle texture-staging retention at 30 s while preserving more aggressive pressure bands. |
+| [`5dcc048`](https://github.com/Muer3ben/TestMem/commit/5dcc04831f432c72d3ab0a1d22e5b2bcb03fea2f) | Superseded default | Introduced prelude uploads and the claim-state test; its default-on behavior was rolled back after the user reported a crash. The feature remains opt-in. |
 | [`b2eb0b8`](https://github.com/Muer3ben/TestMem/commit/b2eb0b87086ef8b13b4cfcb76b0c6e9af957f53c) | Active | Documents the pressure-triggered cache-churn audit and mitigation in `docs/ram-vram-residency.md`. |
 | [`1c2f098`](https://github.com/Muer3ben/TestMem/commit/1c2f0980f84863d99cf882b1c6596bab20b5061f) | Active | Changes pressure-based idle-cache retention from a universal 2 s to severity-aware 2/5/10 s. |
 | [`74cc7b8`](https://github.com/Muer3ben/TestMem/commit/74cc7b8e60488b154d137dd582c79ea4e6ff0431) | Active revert | Restores the previous shader-write snapshot reuse behavior after the adaptive snapshot-pool change. |
@@ -259,29 +260,34 @@ exists, say that explicitly.
 
 ## 6. Current validation status and next action
 
-Latest user-reported synthetic test (before the prelude-upload change):
+Latest user-reported synthetic test before the latest patch:
 - 🟢 Stable execution, approximately 15–18 FPS.
-- 🔴 Texture flicker remains; visual correctness is not established.
+- 🔴 Texture flicker was present; visual correctness was not established.
 - 🟡 Test was performed without pipelines.
-- 🟠 Exact RAM/VRAM/commit and frame-time percentile measurements were not supplied.
+- 🟠 Exact RAM/VRAM/commit and frame-time percentiles were not supplied.
 
-Committed since that report:
-- 🟢 `5dcc048` enables the existing submission-prelude texture upload path by
-  default. It refreshes staging at submission and records the copy immediately
-  before the sampling list, addressing the documented one-frame stale-content
-  path. `VICTORY_PRELUDE_UPLOADS=0` opts out.
-- 🟢 A unit test covers one-time upload claiming and re-claiming after a texture
-  becomes dirty.
-- 🟢 `docs/ram-vram-residency.md` records the report and change.
-- 🟠 The new unit test has not been executed.
-- 🔴 No build, runtime visual validation, FPS comparison, or RAM measurement
-  has been confirmed after `5dcc048`.
+Crash report after testing the default-on prelude patch:
+- The supplied log excerpt contains Breakpad metadata/upload telemetry only.
+- It does not include the exception code, fault address, crashing stack, or
+  D3D12 device-removed reason. It cannot identify the crash cause.
+- Temporal association with `5dcc048` is not proof of causality.
 
-**Next action:** rebuild current `main` and repeat the same pipeline-disabled
-synthetic test. Check that textures no longer flicker first; then report FPS
-and RAM. Do not introduce more aggressive texture eviction or staging-admission
-cuts until visual correctness is established. Pipeline-enabled testing remains
-a separate later phase.
+Latest implementation:
+- 🟢 `0e92356` restores `VICTORY_PRELUDE_UPLOADS` to opt-in
+  (`=1` enables; unset disables), reducing risk while the prelude path remains
+  unvalidated on the target.
+- 🟢 The same commit caps idle texture-staging retention at 30 seconds in
+  healthy conditions. Existing RAM-pressure timeouts remain more aggressive
+  (2/5/10 seconds). The existing four-frame idle test and `Arc` ownership
+  check still protect recorded/in-flight list references.
+- 🟢 `2d1efe3` documents the crash evidence and memory trade-off.
+- 🟠 No build, automated test, runtime visual validation, FPS comparison, or
+  RAM measurement has been performed after these commits.
+
+**Next action:** rebuild current `main` with `VICTORY_PRELUDE_UPLOADS` unset
+and repeat the same pipeline-disabled scene. Check crash-free execution and
+texture correctness first, then FPS and RAM. Do not enable the prelude path
+again until the failure is isolated.
 
 ## 7. Documentation hierarchy
 
