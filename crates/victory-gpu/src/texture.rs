@@ -573,7 +573,13 @@ pub(crate) fn let_go_idle() {
     if map.is_empty() {
         return;
     }
-    let idle_ms = crate::host::ram_idle_ms(crate::residency::headroom());
+    // Staging is much larger than its metadata and can be rebuilt from
+    // title memory when a texture becomes active again. Bound healthy-state
+    // retention to 30 s so a long session does not keep every once-used
+    // texture's full CPU-side copy for the five-minute general cache window.
+    // Under RAM pressure ram_idle_ms remains more aggressive (2/5/10 s).
+    // The Arc count below still protects every recorded or in-flight list.
+    let idle_ms = crate::host::ram_idle_ms(crate::residency::headroom()).min(30_000);
     // A list that recorded an upload or a check holds the staging until it
     // is reset: one only the table holds is named by no list, recorded or
     // running.
@@ -983,10 +989,11 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
 
 /// Whether title textures that lists sample are uploaded on each list's
 /// prelude at submission, when the check that refreshes the staging buffer
-/// has run, if it changed or was never uploaded (`VICTORY_PRELUDE_UPLOADS=0`
-/// disables it; enabled by default). The prelude puts the upload immediately
-/// before the list that samples the texture, avoiding a frame of stale content
-/// when the staging refresh discovers a change after the list was recorded.
+/// has run, if it changed or was never uploaded (`VICTORY_PRELUDE_UPLOADS=1`;
+/// off by default). The prelude puts the upload immediately before the list
+/// that samples the texture, avoiding a frame of stale content when the
+/// staging refresh discovers a change after the list was recorded. Keep this
+/// opt-in until the submission-prelude path has been validated on the target.
 ///
 /// Ported from Belobug/VIctory-Belobug-AMD 5d6bd84 ("Upload title textures
 /// in submission prelude to fix frame-order & flickering"), where it is the
@@ -1001,7 +1008,7 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
 /// flicker at scene loads (analysis 6.12).
 pub(crate) fn prelude_uploads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_UPLOADS").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_UPLOADS").is_some_and(|v| v == "1"))
 }
 
 /// Whether the prelude of the list being submitted records the upload into
