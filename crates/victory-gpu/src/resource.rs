@@ -2954,6 +2954,7 @@ fn pc_fallback_admitted(
 
 /// A soft ceiling for live L0 texture bytes: one eighth of the local-memory
 /// budget, one quarter of the shared-memory budget, and never more than 1 GiB.
+/// It counts live resource bytes, not unused slack in pooled 16 MiB heaps.
 /// The next individual texture may cross it; later L0 allocations are refused.
 /// L0 textures are a correctness fallback, not a substitute for local VRAM:
 /// sampling them over PCIe can dominate frame time.
