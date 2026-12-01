@@ -76,12 +76,12 @@ The following commits are in the current `main` history, newest first:
 
 | Commit | Status | What it does |
 |---|---|---|
-| [`07907ed`](https://github.com/Muer3ben/TestMem/commit/07907ed4853791501c3ac3628be88f5b16125290) | Active | Documents the staging-retention timeout test and validation caveats. |
-| [`686ead7`](https://github.com/Muer3ben/TestMem/commit/686ead718229b15d5d9af8e1f56d8e42d30b1713) | Active | Adds a unit test proving the 30 s cap preserves shorter 2/5/10 s pressure timeouts. |
-| [`2d1efe3`](https://github.com/Muer3ben/TestMem/commit/2d1efe35fb394c848188b39cb25fe54a7f1feb07) | Active | Records the user-reported crash excerpt and bounded staging-retention policy. |
-| [`0e92356`](https://github.com/Muer3ben/TestMem/commit/0e92356643cf11c5e31044b67c691045d0184a6e) | Active | Restores prelude uploads to opt-in and caps idle texture-staging retention at 30 s while preserving more aggressive pressure bands. |
-| [`5dcc048`](https://github.com/Muer3ben/TestMem/commit/5dcc04831f432c72d3ab0a1d22e5b2bcb03fea2f) | Superseded default | Introduced prelude uploads and the claim-state test; its default-on behavior was rolled back after the user reported a crash. The feature remains opt-in. |
-| [`b2eb0b8`](https://github.com/Muer3ben/TestMem/commit/b2eb0b87086ef8b13b4cfcb76b0c6e9af957f53c) | Active | Documents the pressure-triggered cache-churn audit and mitigation in `docs/ram-vram-residency.md`. |
+| [`f7c383c`](https://github.com/Muer3ben/TestMem/commit/f7c383c1672d669571e4017496ff5e71ba83e626) | Active | Restores the original staging-retention timeout and removes a duplicate Rust test module declaration. |
+| [`07907ed`](https://github.com/Muer3ben/TestMem/commit/07907ed4853791501c3ac3628be88f5b16125290) | Superseded | Documents the now-reverted 30 s staging-retention cap. |
+| [`686ead7`](https://github.com/Muer3ben/TestMem/commit/686ead718229b15d5d9af8e1f56d8e42d30b1713) | Superseded | Test for the reverted staging-retention cap. |
+| [`ab041bd`](https://github.com/Muer3ben/TestMem/commit/ab041bda67ac2ad59e0af2ebc65b0bf36fd11ace) | Active | Documents the startup rollback and restored staging policy. |
+| [`0e92356`](https://github.com/Muer3ben/TestMem/commit/0e92356643cf11c5e31044b67c691045d0184a6e) | Superseded | Added the staging cap and gated prelude uploads; staging cap is reverted. Prelude remains disabled by default. |
+| [`2d1efe3`](https://github.com/Muer3ben/TestMem/commit/2d1efe35fb394c848188b39cb25fe54a7f1feb07) | Historical | Records the earlier crash excerpt and now-reverted staging policy. |
 | [`1c2f098`](https://github.com/Muer3ben/TestMem/commit/1c2f0980f84863d99cf882b1c6596bab20b5061f) | Active | Changes pressure-based idle-cache retention from a universal 2 s to severity-aware 2/5/10 s. |
 | [`74cc7b8`](https://github.com/Muer3ben/TestMem/commit/74cc7b8e60488b154d137dd582c79ea4e6ff0431) | Active revert | Restores the previous shader-write snapshot reuse behavior after the adaptive snapshot-pool change. |
 | [`f278875`](https://github.com/Muer3ben/TestMem/commit/f2788751e617b5ecc123db9d3e7fab5702d98003) | Reverted | Adaptive snapshot-pool behavior under host-RAM pressure. Do not treat its zero-cap/trim behavior as active. |
@@ -274,24 +274,23 @@ Crash report after testing the default-on prelude patch:
   D3D12 device-removed reason. It cannot identify the crash cause.
 - Temporal association with `5dcc048` is not proof of causality.
 
-Latest implementation:
-- 🟢 `0e92356` restores `VICTORY_PRELUDE_UPLOADS` to opt-in
-  (`=1` enables; unset disables), reducing risk while the prelude path remains
-  unvalidated on the target.
-- 🟢 The same commit caps idle texture-staging retention at 30 seconds in
-  healthy conditions. Existing RAM-pressure timeouts remain more aggressive
-  (2/5/10 seconds). The existing four-frame idle test and `Arc` ownership
-  check still protect recorded/in-flight list references.
-- 🟢 `686ead7` adds a unit test for the 30 s cap and preservation of shorter
-  pressure timeouts. The test has not been executed.
-- 🟢 `2d1efe3` documents the crash evidence and memory trade-off.
-- 🟠 No build, automated test, runtime visual validation, FPS comparison, or
-  RAM measurement has been performed after these commits.
+Startup regression and rollback:
+- 🟢 The user reports that the latest two implementation attempts did not allow
+  the game to start.
+- 🟢 `f7c383c` removes the duplicate `prelude_upload_tests` module declaration
+  in `texture.rs`. Duplicate module names in the same Rust namespace prevent
+  compilation. It also restores the original host-selected staging timeout,
+  removing the added 30-second cap.
+- 🟢 `VICTORY_PRELUDE_UPLOADS` remains disabled unless explicitly set to `1`;
+  leave it unset. No experimental upload path should be enabled during recovery.
+- 🟠 The supplied Breakpad excerpt does not establish whether the user's startup
+  failure was compilation, initialization, or runtime. No build or launch has
+  been run here, so the fix is not yet verified.
+- 🟢 `ab041bd` records the rollback and validation sequence.
 
-**Next action:** rebuild current `main` with `VICTORY_PRELUDE_UPLOADS` unset
-and repeat the same pipeline-disabled scene. Check crash-free execution and
-texture correctness first, then FPS and RAM. Do not enable the prelude path
-again until the failure is isolated.
+**Next action:** clean-build current `main`, with `VICTORY_PRELUDE_UPLOADS`
+unset, then attempt one launch. If it still fails, collect the actual build error
+or exception/stack; do not make another speculative memory-policy change.
 
 ## 7. Documentation hierarchy
 
