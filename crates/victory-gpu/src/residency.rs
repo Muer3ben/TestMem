@@ -113,19 +113,22 @@ pub(crate) fn limited_host_ram() -> bool {
 /// Enter pressure with less than 15% of installed RAM/commit headroom,
 /// with absolute floors for small-memory systems. Recover at 20%, avoiding
 /// repeated cache trim/rebuild cycles around one threshold.
-fn pressure_limits(total: u64) -> (u64, u64, u64, u64) {
-    let enter = total / 100 * 15;
-    let leave = total / 5;
+fn pressure_limits(total_physical: u64, total_commit: u64) -> (u64, u64, u64, u64) {
+    let enter_physical = total_physical / 100 * 15;
+    let leave_physical = total_physical / 5;
+    let enter_commit = total_commit / 100 * 15;
+    let leave_commit = total_commit / 5;
     (
-        enter.max(3 * GIB),
-        leave.max(5 * GIB),
-        enter.max(4 * GIB),
-        leave.max(6 * GIB),
+        enter_physical.max(3 * GIB),
+        leave_physical.max(5 * GIB),
+        enter_commit.max(4 * GIB),
+        leave_commit.max(6 * GIB),
     )
 }
 
-fn next_pressure(was: bool, physical: u64, commit: u64, total: u64) -> bool {
-    let (enter_physical, leave_physical, enter_commit, leave_commit) = pressure_limits(total);
+fn next_pressure(was: bool, physical: u64, commit: u64, total_physical: u64, total_commit: u64) -> bool {
+    let (enter_physical, leave_physical, enter_commit, leave_commit) =
+        pressure_limits(total_physical, total_commit);
     if was {
         physical < leave_physical || commit < leave_commit
     } else {
@@ -136,10 +139,10 @@ fn next_pressure(was: bool, physical: u64, commit: u64, total: u64) -> bool {
 /// Called by the once-per-second submission sweep. A failed sample keeps the last good state.
 pub(crate) fn refresh() {
     let Some(status) = memory_status() else { return };
-    let (physical, commit, total) = (status.ullAvailPhys, status.ullAvailPageFile, status.ullTotalPhys);
+    let (physical, commit) = (status.ullAvailPhys, status.ullAvailPageFile);
     HEADROOM.store(physical.min(commit), Ordering::Relaxed);
     let was = pressured();
-    let pressure = next_pressure(was, physical, commit, total);
+    let pressure = next_pressure(was, physical, commit, status.ullTotalPhys, status.ullTotalPageFile);
     if pressure != was {
         PRESSURED.store(pressure, Ordering::Relaxed);
         if pressure {
@@ -211,17 +214,22 @@ mod tests {
     fn pressure_thresholds_scale_with_installed_ram_and_keep_hysteresis() {
         let gib = GIB;
         assert_eq!(
-            pressure_limits(32 * gib),
-            (4 * gib + 4 * gib / 5, 6 * gib + 2 * gib / 5, 4 * gib + 4 * gib / 5, 6 * gib + 2 * gib / 5)
+            pressure_limits(32 * gib, 48 * gib),
+            (
+                4 * gib + 4 * gib / 5,
+                6 * gib + 2 * gib / 5,
+                7 * gib + 1 * gib / 5,
+                9 * gib + 3 * gib / 5,
+            )
         );
-        assert_eq!(pressure_limits(16 * gib), (3 * gib, 5 * gib, 4 * gib, 6 * gib));
-        assert_eq!(pressure_limits(64 * gib), (9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5, 9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5));
-        assert!(next_pressure(false, 4 * gib, 16 * gib, 32 * gib));
-        assert!(next_pressure(false, 16 * gib, 4 * gib, 32 * gib));
-        assert!(next_pressure(true, 6 * gib, 7 * gib, 32 * gib));
-        assert!(next_pressure(true, 7 * gib, 6 * gib, 32 * gib));
-        assert!(!next_pressure(true, 7 * gib, 7 * gib, 32 * gib));
-        assert!(!next_pressure(false, 5 * gib, 5 * gib, 32 * gib));
+        assert_eq!(pressure_limits(16 * gib, 16 * gib), (3 * gib, 5 * gib, 4 * gib, 6 * gib));
+        assert_eq!(pressure_limits(64 * gib, 64 * gib), (9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5, 9 * gib + 3 * gib / 5, 12 * gib + 4 * gib / 5));
+        assert!(next_pressure(false, 4 * gib, 20 * gib, 32 * gib, 48 * gib));
+        assert!(next_pressure(false, 20 * gib, 7 * gib, 32 * gib, 48 * gib));
+        assert!(next_pressure(true, 6 * gib, 10 * gib, 32 * gib, 48 * gib));
+        assert!(next_pressure(true, 10 * gib, 9 * gib, 32 * gib, 48 * gib));
+        assert!(!next_pressure(true, 7 * gib, 10 * gib, 32 * gib, 48 * gib));
+        assert!(!next_pressure(false, 5 * gib, 10 * gib, 32 * gib, 48 * gib));
     }
 
     #[test]
