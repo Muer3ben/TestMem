@@ -152,9 +152,12 @@ pub(crate) fn refresh() {
     if pressure != was {
         PRESSURED.store(pressure, Ordering::Relaxed);
         if pressure {
+            let process_memory = crate::host::process_memory_usage();
             tracing::warn!(
                 pid = std::process::id(),
                 frame = crate::frame::current(),
+                process_working_set_mib = process_memory.map(|m| m.0 >> 20),
+                process_private_mib = process_memory.map(|m| m.1 >> 20),
                 physical_free_mib = physical >> 20,
                 available_commit_mib = commit >> 20,
                 buffer_mirror_span_mib = crate::shadow::live_span_bytes() >> 20,
