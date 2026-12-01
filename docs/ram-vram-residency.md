@@ -42,22 +42,20 @@ full-cache admission cases.
 
 ## Synthetic validation — iteration 1
 
-**User-reported result (2026-11-30):**
-- Gameplay remained stable throughout the synthetic tests.
-- No crashes were observed.
-- System RAM consumption remained at or near the available-memory limit.
-- These tests were performed **without pipelines**.
+**User-reported results (2026-11-30 to 2026-12-01):**
+- The synthetic test remained stable, with approximately **15–18 FPS**.
+- Texture flicker was observed; visual correctness is therefore **not yet
+  achieved**.
+- The tests were performed **without pipelines**.
+- No exact RAM/VRAM/commit measurements or frame-time percentiles were supplied.
 
 Assessment:
-- Stability is a successful first-stage result: the L0 admission guard did
-  not produce an observed crash in the reported tests.
-- RAM pressure is **not solved**. Stable gameplay does not demonstrate that
-  memory use is efficient, that RAM headroom is adequate, or that L0 promotion
-  works.
-- No FPS, latency, memory-usage number, duration, or pipeline-enabled result
-  was supplied. Do not infer or publish any of those values.
+- Stability and the approximate FPS are useful user-reported observations,
+  not a completed correctness validation.
+- Texture flicker is a blocking correctness issue. Do not trade it for lower
+  RAM use or treat stable execution as proof that texture uploads are correct.
 - Pipeline warmup and runtime pipeline creation remain a separate validation
-  phase; they must not be mixed with these results.
+  phase; do not mix them with this pipeline-disabled result.
 
 ## Existing memory-management paths
 
@@ -153,6 +151,33 @@ GPU-retirement rules remain unchanged.
 The policy tests were updated for all three pressure severities and missing
 headroom. They are committed but have **not been executed here**. No build,
 runtime test, FPS measurement, or memory benchmark has been claimed.
+
+## Correctness-first change — submission-prelude texture uploads
+
+Commit: `5dcc0483` — `fix(texture): upload refreshed textures before sampling by default`.
+
+The existing `VICTORY_PRELUDE_UPLOADS` path is now enabled by default;
+setting it explicitly to `0` restores the previous recording-time upload path.
+At submission, the staging buffer is refreshed first and the upload copy is
+recorded in a prelude command list immediately before the list that samples
+the texture. This addresses the documented frame-order case where a texture
+changes after a draw list was recorded and the old path can show stale content
+for one frame.
+
+The change reuses the existing staging object and its list-held lifetime; it
+does not add a second texture cache or deliberately increase staging capacity.
+A unit test now covers one-time upload claiming and re-claiming after a texture
+becomes dirty. The test has **not been run here**. No build, runtime visual
+validation, FPS comparison, or RAM measurement has been claimed.
+
+This is a source-supported correction candidate, not proof that it explains
+every form of the reported flicker. Partial/unmapped title-memory reads and
+other texture-residency paths remain possible causes if flicker persists.
+
+**Next validation:** rebuild current `main`, repeat the same pipeline-disabled
+synthetic test, and check visual stability first, then FPS and RAM. Do not
+tighten texture eviction, staging admission, or upload budgets until texture
+correctness is established.
 
 ## Next optimization — identify and bound live RAM consumers
 
