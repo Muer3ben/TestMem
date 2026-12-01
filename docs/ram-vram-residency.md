@@ -80,13 +80,43 @@ separated into live title memory, staging buffers, shadow/mirror storage,
 scratch allocations, pooled slack, and driver-managed shared memory before
 choosing a more aggressive policy.
 
-## Next optimization — proactive host-memory pressure response
+## Iteration 2 — proactive host-memory pressure response
 
-The next step is to make pressure admission proportional to installed RAM,
-rather than relying only on fixed absolute free-memory thresholds. The
-pressure signal should enter early enough to trim idle caches and slow
-speculative uploads before the machine is close to exhaustion, and recover
-with hysteresis so allocations do not oscillate around one threshold.
+Commits:
+- `56246564`: make pressure thresholds proportional to installed RAM.
+- `7913bd97`: scale commit thresholds against the Windows commit limit,
+  independently of physical RAM.
+- `54ed1b2b`: reduce idle host-cache retention to two seconds while pressure
+  is active.
+
+The pressure signal now enters when either available physical RAM or available
+commit headroom falls below 15% of its corresponding total, subject to
+absolute floors (3 GiB physical, 4 GiB commit). It clears only after both
+headrooms recover to 20% or their absolute floors (5 GiB physical, 6 GiB
+commit). This preserves hysteresis while scaling to the actual machine and
+page-file configuration.
+
+While pressure is active, the existing once-per-second sweep now treats idle
+host caches as reclaimable after two seconds, even when free RAM remains above
+the previous fixed 4 GiB band. Existing pool trimming and speculative upload
+throttling continue to apply.
+
+Unit tests were added for 16, 32, and 64 GiB physical/commit configurations,
+independent physical-versus-commit pressure, hysteresis, and cache retention.
+They are committed but have **not yet been executed in the user's environment**.
+
+This is a policy improvement, not proof that total RAM use will fall by a
+specific amount. Live title allocations and driver-owned allocations cannot
+be reclaimed by the idle-cache sweep.
+
+## Next optimization — identify and bound live RAM consumers
+
+The next step is to use the pressure-transition telemetry and targeted counters
+to distinguish live title memory from staging, shadow/mirror storage, scratch,
+pooled slack, and driver-managed shared memory. Only after that breakdown
+should a hard cap or eviction policy be added; reclaiming live resources
+without proving their command-list lifetime would risk corruption or device
+loss.
 
 Preserve the following invariants:
 - never release resources still referenced by a recorded or in-flight command
