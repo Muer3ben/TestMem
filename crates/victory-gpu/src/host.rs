@@ -393,12 +393,21 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
-    ram_idle_for(effective, keep_freed() && !crate::residency::limited_host_ram())
+    ram_idle_for(
+        effective,
+        keep_freed() && !crate::residency::limited_host_ram(),
+        crate::residency::pressured(),
+    )
 }
 
-fn ram_idle_for(avail_phys: Option<u64>, keep: bool) -> u64 {
+fn ram_idle_for(avail_phys: Option<u64>, keep: bool, pressure: bool) -> u64 {
     const GIB: u64 = 1024 * 1024 * 1024;
     const KEPT_MS: u64 = 300_000;
+    // Once the global pressure signal trips, stop retaining idle host caches
+    // promptly even if absolute free RAM is still above the old 4 GiB band.
+    if pressure {
+        return 2_000;
+    }
     if keep && avail_phys.is_some_and(|avail| avail >= 12 * GIB) {
         return KEPT_MS;
     }
@@ -13393,10 +13402,12 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at 
 
     #[test]
     fn ram_idle_ms_scales_with_pressure() {
-        let ram_idle_ms = |avail| super::ram_idle_for(avail, false);
-        assert_eq!(super::ram_idle_for(Some(12 << 30), true), 300_000);
-        assert_eq!(super::ram_idle_for(Some((12 << 30) - 1), true), 10_000);
-        assert_eq!(super::ram_idle_for(None, true), 10_000);
+        let ram_idle_ms = |avail| super::ram_idle_for(avail, false, false);
+        assert_eq!(super::ram_idle_for(Some(12 << 30), true, false), 300_000);
+        assert_eq!(super::ram_idle_for(Some((12 << 30) - 1), true, false), 10_000);
+        assert_eq!(super::ram_idle_for(None, true, false), 10_000);
+        assert_eq!(super::ram_idle_for(Some(8 << 30), true, true), 2_000);
+        assert_eq!(super::ram_idle_for(None, false, true), 2_000);
         let gib = 1024 * 1024 * 1024;
         // Normal (>= 4 GiB)
         assert_eq!(ram_idle_ms(Some(8 * gib)), 10_000);
