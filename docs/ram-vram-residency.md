@@ -152,32 +152,49 @@ The policy tests were updated for all three pressure severities and missing
 headroom. They are committed but have **not been executed here**. No build,
 runtime test, FPS measurement, or memory benchmark has been claimed.
 
-## Correctness-first change — submission-prelude texture uploads
+## Texture upload prelude — opt-in pending target validation
 
-Commit: `5dcc0483` — `fix(texture): upload refreshed textures before sampling by default`.
+Commit `5dcc0483` introduced the submission-prelude upload path, ported from
+Belobug/VIctory-Belobug-AMD. It refreshes staging at submission and places a
+copy before the list that samples the texture, addressing a documented
+one-frame stale-content ordering case.
 
-The existing `VICTORY_PRELUDE_UPLOADS` path is now enabled by default;
-setting it explicitly to `0` restores the previous recording-time upload path.
-At submission, the staging buffer is refreshed first and the upload copy is
-recorded in a prelude command list immediately before the list that samples
-the texture. This addresses the documented frame-order case where a texture
-changes after a draw list was recorded and the old path can show stale content
-for one frame.
+The path was briefly made default-on in `5dcc0483`. The user subsequently
+reported a crash after testing that patch. The supplied excerpt contains only
+Breakpad upload telemetry, not the exception, fault address, D3D12 device
+removal reason, or crashing stack. It reports the game's Xbox Series S target
+metadata and memory telemetry, but does not establish a cause. Temporal
+association is not proof that the prelude caused the crash.
 
-The change reuses the existing staging object and its list-held lifetime; it
-does not add a second texture cache or deliberately increase staging capacity.
-A unit test now covers one-time upload claiming and re-claiming after a texture
-becomes dirty. The test has **not been run here**. No build, runtime visual
-validation, FPS comparison, or RAM measurement has been claimed.
+Commit `0e923566` restores the conservative behavior: prelude uploads are
+disabled unless `VICTORY_PRELUDE_UPLOADS=1` is explicitly set. The path remains
+available for isolated validation; it is not the default until the crash is
+explained and the target confirms stability. The one-time claim unit test
+remains source-only and has not been executed here.
 
-This is a source-supported correction candidate, not proof that it explains
-every form of the reported flicker. Partial/unmapped title-memory reads and
-other texture-residency paths remain possible causes if flicker persists.
+## RAM optimization — bounded idle texture staging retention
 
-**Next validation:** rebuild current `main`, repeat the same pipeline-disabled
-synthetic test, and check visual stability first, then FPS and RAM. Do not
-tighten texture eviction, staging admission, or upload budgets until texture
-correctness is established.
+Commit `0e923566` also caps the idle-retention timeout for texture staging
+buffers at **30 seconds**. The existing global RAM policy remains authoritative
+when more aggressive reclamation is needed: its 2/5/10-second pressure bands
+are preserved. The staging sweep still requires the texture to have been idle
+for at least four frames and checks `Arc::strong_count` before removing it
+from the staging map. A recorded list or in-flight owner therefore continues
+to hold the staging object and its pool piece; this change does not manually
+free GPU resources or recycle memory still referenced by a list.
+
+Rationale: staging is a full CPU-side copy of texture contents, not merely
+small metadata. Source comments document 2,246 idle staging buffers totaling
+about 2.1 GB in a prior run. Capping the healthy-state five-minute retention
+to 30 seconds allows long-idle textures to release that backing sooner while
+retaining a short reuse window for recently sampled textures. If sampled again
+after reclamation, the staging buffer must be recreated and detiled/uploaded;
+that is the explicit memory-versus-rebuild trade-off.
+
+This is a bounded cache policy, not proof of a specific RAM reduction or FPS
+outcome. No runtime benchmark or build has been run here. Validate visual
+correctness, average and percentile frame times, and RAM under the same
+pipeline-disabled scene before further shortening the timeout.
 
 ## Next optimization — identify and bound live RAM consumers
 
