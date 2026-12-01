@@ -1,0 +1,103 @@
+# RAM ↔ VRAM residency work
+
+## Scope and test machine
+
+This work targets the Windows 11 laptop configuration used for the current
+validation: Intel Core i9-13900HX and NVIDIA GeForce RTX 4070 Laptop GPU.
+System RAM and dedicated VRAM are separate memory pools; shared GPU memory
+(L0) is a fallback, not additional dedicated VRAM.
+
+Do not carry over measurements or hardware assumptions from earlier rigs.
+The current validation does not include a pipeline-warmup or precompiled
+pipeline phase.
+
+## Iteration 1 — bound the shared-memory texture fallback
+
+Commits:
+- `efef5732`: account for live L0-backed host textures and impose a soft cap.
+- `2e9aa2ac`: extract and test the fallback-admission policy.
+- `45250a48`, `5a7a48e6`: clarify the cap's soft-bound and accounting scope.
+
+The L0 fallback is admitted only when:
+- the fallback is enabled;
+- host-memory pressure and critical commit pressure are absent;
+- DXGI reports both local and shared-memory budgets;
+- shared-memory use is below 75% of its budget; and
+- live L0 texture bytes are below the soft ceiling.
+
+The ceiling is:
+
+`min(local_budget / 8, shared_budget / 4, 1 GiB)`
+
+Live resource bytes are counted, not unused slack in pooled 16 MiB heaps.
+One individual texture can cross the ceiling; subsequent L0 allocations
+are refused. This is deliberately a soft admission limit, not a hard allocator
+quota. L0 textures remain a correctness fallback and can be slower to sample
+because the GPU accesses system memory over the bus.
+
+The draw pass rechecks admission before each fallback allocation. L0-backed
+resources are counted while alive and subtracted when their host texture is
+dropped. Unit tests cover the budget calculation and pressure/missing-budget/
+full-cache admission cases.
+
+## Synthetic validation — iteration 1
+
+**User-reported result (2026-11-30):**
+- Gameplay remained stable throughout the synthetic tests.
+- No crashes were observed.
+- System RAM consumption remained at or near the available-memory limit.
+- These tests were performed **without pipelines**.
+
+Assessment:
+- Stability is a successful first-stage result: the L0 admission guard did
+  not produce an observed crash in the reported tests.
+- RAM pressure is **not solved**. Stable gameplay does not demonstrate that
+  memory use is efficient, that RAM headroom is adequate, or that L0 promotion
+  works.
+- No FPS, latency, memory-usage number, duration, or pipeline-enabled result
+  was supplied. Do not infer or publish any of those values.
+- Pipeline warmup and runtime pipeline creation remain a separate validation
+  phase; they must not be mixed with these results.
+
+## Existing memory-management paths
+
+The current code already has several independent mechanisms:
+- `residency.rs` samples physical RAM and Windows commit headroom, throttles
+  speculative texture work, and blocks staging-pool growth when commit is low.
+- `draw.rs` caps texture staging per frame and reduces speculative prefetch
+  when pressure is reported.
+- `pool.rs` reclaims idle texture, staging, and L0 pool blocks; under pressure
+  it reduces retained empty blocks.
+- `host.rs` shortens retention for idle host objects and trims spare scratch
+  chunks.
+- `resource.rs` tracks the L0 texture fallback and lets go of L0 copies when
+  local VRAM becomes available again.
+
+These mechanisms do not make live game allocations disappear. They can only
+throttle speculative work or release memory that is no longer referenced and
+safe to reclaim. A high process/system RAM reading therefore needs to be
+separated into live title memory, staging buffers, shadow/mirror storage,
+scratch allocations, pooled slack, and driver-managed shared memory before
+choosing a more aggressive policy.
+
+## Next optimization — proactive host-memory pressure response
+
+The next step is to make pressure admission proportional to installed RAM,
+rather than relying only on fixed absolute free-memory thresholds. The
+pressure signal should enter early enough to trim idle caches and slow
+speculative uploads before the machine is close to exhaustion, and recover
+with hysteresis so allocations do not oscillate around one threshold.
+
+Preserve the following invariants:
+- never release resources still referenced by a recorded or in-flight command
+  list;
+- never evict live title resources just to improve a memory counter;
+- keep required uploads and one-shot bakes correct; throttle speculative
+  prefetch first;
+- do not mistake shared GPU memory for dedicated VRAM;
+- avoid rapid evict/recreate loops that trade RAM usage for frame-time spikes.
+
+The next validation should record physical free RAM, available commit,
+staging bytes, scratch bytes, shadow/mirror bytes, L0 live bytes, and the
+pressure transitions. Keep pipeline-disabled results separate from any later
+pipeline-enabled run.
