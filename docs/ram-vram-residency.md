@@ -112,6 +112,48 @@ This is a policy improvement, not proof that total RAM use will fall by a
 specific amount. Live title allocations and driver-owned allocations cannot
 be reclaimed by the idle-cache sweep.
 
+## Performance audit — pressure-triggered cache churn
+
+Source audit found a concrete high-risk interaction in the previous pressure
+policy:
+
+- `residency::refresh` enters global pressure when either physical RAM
+  or Windows commit headroom falls below 15% of its total (subject to floors).
+- `host::ram_idle_for` previously converted *every* pressure state into
+  a 2-second idle timeout, regardless of how much headroom remained.
+- `texture::let_go_idle` uses that timeout to drop staging buffers. These
+  buffers can be as large as the source textures; the source documents 2,246
+  retained staging buffers totaling 2.1 GB. Recreating one requires allocating
+  staging memory, detiling the texture and uploading it again.
+- `shadow::let_go_idle` uses the same timeout for reusable host copies
+  of title-memory windows. Dropping them can force later copies and refreshes.
+
+This creates a credible RAM-versus-frame-time failure mode: a relative pressure
+signal can evict large, expensive-to-rebuild caches after only two seconds,
+even when the machine still has several GiB of headroom. The code's own
+comments document the 2.1 GB staging footprint and the re-detile/re-upload
+cost. This is a source-level causal hypothesis, not yet a measured attribution
+for the reported 17-to-6 FPS regression.
+
+### Corrective change
+
+Commit: `1c2f0980` — `fix(memory): avoid premature cache churn under pressure`.
+
+Pressure now applies severity-aware retention:
+- less than 2 GiB effective headroom: 2 seconds;
+- 2–4 GiB: 5 seconds;
+- 4 GiB or more, including relative pressure on larger machines: 10 seconds.
+
+This preserves aggressive reclamation for critical headroom while preventing
+the 15% pressure threshold alone from turning every cache older than two
+seconds into a rebuild candidate. Speculative upload throttling, critical
+commit handling, L0 admission blocking, spare-scratch trimming, and safe
+GPU-retirement rules remain unchanged.
+
+The policy tests were updated for all three pressure severities and missing
+headroom. They are committed but have **not been executed here**. No build,
+runtime test, FPS measurement, or memory benchmark has been claimed.
+
 ## Next optimization — identify and bound live RAM consumers
 
 The next step is to use the pressure-transition telemetry and targeted counters
