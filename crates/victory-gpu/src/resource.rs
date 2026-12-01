@@ -2909,8 +2909,8 @@ pub(crate) fn made_copy(this: This) -> Option<std::sync::Arc<HostTexture>> {
 /// pre5-test4 (Series S, a budget of 6 GB): with the card at its line, the
 /// faces and some surfaces of the first scene stayed black while 2,700 textures
 /// waited; read from the PC's memory they are slower to sample, not black.
-/// Only while the PC's memory shared with the card is under three quarters
-/// of the system's budget for it ([`pc_room`]).
+/// The fallback is admitted only below three quarters of the shared-memory
+/// budget, below the bounded L0 cache limit, and while host RAM is not pressured.
 #[cfg(windows)]
 pub(crate) fn textures_in_pc() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -2922,16 +2922,31 @@ pub(crate) fn textures_in_pc() -> bool {
 #[cfg(windows)]
 pub(crate) fn pc_fallback_room(memory: Option<[u64; 4]>) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
-    if !textures_in_pc() || crate::residency::pressured() || crate::residency::critical_commit() {
+    pc_fallback_admitted(
+        textures_in_pc(),
+        crate::residency::pressured(),
+        crate::residency::critical_commit(),
+        memory,
+        IN_PC_LIVE[1].load(Relaxed),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn pc_fallback_admitted(
+    enabled: bool,
+    pressured: bool,
+    critical_commit: bool,
+    memory: Option<[u64; 4]>,
+    live_bytes: u64,
+) -> bool {
+    if !enabled || pressured || critical_commit {
         return false;
     }
     let Some([local_budget, _, shared_budget, shared_used]) = memory else {
         return false;
     };
     let limit = pc_texture_budget(local_budget, shared_budget);
-    limit > IN_PC_LIVE[1].load(Relaxed)
-        && shared_budget > 0
-        && shared_used < shared_budget / 4 * 3
+    limit > live_bytes && shared_budget > 0 && shared_used < shared_budget / 4 * 3
 }
 
 /// A bounded L0 texture cache: at most one eighth of the local-memory
@@ -3999,6 +4014,19 @@ mod tests {
         assert_eq!(pc_texture_budget(16 * GIB, 2 * GIB), GIB / 2);
         assert_eq!(pc_texture_budget(0, 16 * GIB), 0);
         assert_eq!(pc_texture_budget(64 * GIB, 64 * GIB), GIB);
+    }
+
+    #[test]
+    fn pc_fallback_stops_for_pressure_missing_budgets_and_full_cache() {
+        let memory = Some([8 << 30, 0, 16 << 30, 0]);
+        let limit = 1 << 30;
+        assert!(pc_fallback_admitted(true, false, false, memory, limit - 1));
+        assert!(!pc_fallback_admitted(true, true, false, memory, 0));
+        assert!(!pc_fallback_admitted(true, false, true, memory, 0));
+        assert!(!pc_fallback_admitted(false, false, false, memory, 0));
+        assert!(!pc_fallback_admitted(true, false, false, None, 0));
+        assert!(!pc_fallback_admitted(true, false, false, memory, limit));
+        assert!(!pc_fallback_admitted(true, false, false, Some([8 << 30, 0, 16 << 30, 12 << 30]), 0));
     }
 
     /// A mipped BC texture in the PC's memory that the card reads
