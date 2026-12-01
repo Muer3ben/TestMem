@@ -1,5 +1,11 @@
 # foxhound
 
+> **Repository work / AI handoff:** start with [`GPT_INSTRUCTIONS.md`](GPT_INSTRUCTIONS.md).
+> It is the primary working document for current engineering scope, target hardware,
+> latest memory-residency changes, validation status and next steps. The detailed
+> memory record is [`docs/ram-vram-residency.md`](docs/ram-vram-residency.md).
+
+
 A fork of an open-source compatibility layer (see *Credits*) that runs an Xbox Series title
 natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
 DLSS Frame Generation in place of the title's own upscaling, the Series X profile at a native 2560x1440, and fewer
